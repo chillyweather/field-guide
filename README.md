@@ -1,262 +1,81 @@
 # Field Guide
 
-A Figma plugin that identifies user-interface components from regions a designer marks,
-and says plainly when it cannot tell.
+A Figma plugin that suggests names for UI components in screenshots and flags the ones a designer should review. I built it to explore **when a model has enough evidence to rename a layer**.
 
-You mark regions on a screenshot. The plugin names them — `Button`, `Checkbox`, `Modal Dialog` —
-and flags the ones it could not settle. The dropdown you would have used forty times
-becomes the thing you use five times.
+For a row of controls labeled *All, Unread, Flagged, Archived*, the model predicted **Tabs with 0.98 confidence**. Asked what the controls did, it answered *selection*. The guide defines tabs as navigation, so the plugin left the layer for the designer to review.
 
-## How it works
+[Watch the billing screen demo](https://blog.dmdz.dev/posts/field-guide/field-guide-billing.mp4) · [See the component sheet take shape](https://blog.dmdz.dev/posts/field-guide/field-guide-models.mp4) · [Read the experiment](https://blog.dmdz.dev/posts/field-guide/)
 
-Three steps, deliberately separated.
+[![Field Guide reviewing six marked regions on a billing screen in Figma. Click to play the recording.](https://blog.dmdz.dev/posts/field-guide/field-guide-billing-poster.jpg)](https://blog.dmdz.dev/posts/field-guide/field-guide-billing.mp4)
 
-1. **The design file supplies what pixels cannot.** Size, proportion and position on
-   screen go along with the crop, and it is measurable: one identical description of a
-   vertical panel, sent with three different geometry lines, answered Sidebar at
-   confidence 0.64, 0.79 and 0.99. Only the edge-anchored, full-height reading cleared
-   the bar to name itself. Geometry did not flip the answer — it decided whether the
-   plugin acted alone or asked.
-2. **A vision model describes, and does not decide.** It is asked for shape, fill,
-   text, icons and visible state, and explicitly forbidden from using design-system
-   vocabulary. The identification is not its job.
-3. **[Jev](https://docs.typesafe.ai) identifies.** The guide in
-   `taxonomy/components.json` becomes the `criteria` of a Choice question — each entry
-   already has a `what`, a `not_for` and `examples`, which is the shape Jev asks for and
-   also the shape a field guide entry has always had. A second Choice on behaviour and
-   five Noul probes ride along in the same call, and the composition logic in
-   `weigh()` decides what to do with the answers.
+*Four of six regions passed the naming checks. “Back to project” split between Button (0.69) and Link (0.31). A screenshot can’t tell you what a click does.*
 
-## What confidence is for
+## Try it offline
 
-The gates follow TypeSafe's published bands: act alone above `0.9`, ask a human below
-`0.5`. Two extra rules do the interesting work.
+Run these commands from the repository root with Node.js and npm. Both work without installing packages, signing into Figma or using API keys.
 
-- If the behaviour answer disagrees with the family recorded for the chosen component,
-  the answer is not trusted however high its probability.
-- If a guide entry lists `requires` probes and Jev scores one below `0.5`, the answer is
-  held for you. `Modal Dialog` requires `is_overlaid_above_content`: a panel with a title,
-  an action and a close × fits the entry from the crop alone, and only the dimmed page
-  around it makes it a modal.
-- **If the top two options sit within `0.15` of each other, that is not a weak answer.
-  It is a taxonomy that does not separate them.** The plugin reports it as a confusion
-  pair and names both.
-
-That last case is the reason the guide contains `Chip` and `Badge`, `Button` and `Link`,
-`Checkbox` and `Toggle`, `Icon Button` and `Toggle`, `Card` and `Modal Dialog`, `Tabs`
-and `Chip`. Design systems argue about these, and the probability distribution measures
-the argument.
-
-Jev is also not deterministic. The same `chip-or-badge` description answered `action` on
-one capture and agreed with the guide on the next, from an identical input — so a fixture
-records one run, never a guarantee.
-
-## The guide
-
-`taxonomy/components.json` — sixteen entries drawn from Material 3, IBM Carbon,
-Shopify Polaris and shadcn/ui, so that any reader can check them. Where those systems
-genuinely disagree, the entry records the disagreement in `contested` rather than
-resolving it.
-
-Editing the guide is the main way to change this plugin's behaviour. No prompt to tune.
-
-## Working offline
-
-The API is in early access and was unstable on 20–21 September 2026. Nothing here
-needs it to be up.
-
-```
-node test.js                              # the decision logic, against fixtures
-node build.js && tick "work offline"      # the whole plugin, from fixtures
-node probe.js                              # five Jev calls, ~$0.0005
+```sh
+npm run check
+node spike/report.js
 ```
 
-`fixtures/offline.json` holds five specimens chosen to exercise every branch of
-`weigh()`: two clean identifications, a confusion pair, one genuinely uncertain,
-and one where a high probability is held back because the behaviour answer
-contradicts it. They are generated by `fixtures/make-fixtures.js` rather than typed,
-so the probabilities always sum to 1 and the confidences are derived the way the
-documentation derives them — a fixture that could not have come off the wire
-teaches the UI to handle a response the API will never send.
+The first command tests the decision rules and builds the plugin. The first test shows why the plugin flags Tabs at 0.98 confidence. The second regenerates the [evaluation report](spike/report.md) in your terminal from saved model responses.
 
-`probe.js` is the one that closes the gap. It makes a real call, saves the raw
-response to `fixtures/jev-live.json`, then checks it field by field against what
-`src-weigh.js` and the UI actually read, and names anything that differs. Run it
-before trusting any of this against the live API.
+### Try the review panel in Figma
 
-## Keys
+1. After the build, open Figma Desktop and choose **Plugins → Development → Import plugin from manifest**. Select [manifest.json](manifest.json).
+2. Place a screenshot on the canvas. Draw eight slices over components with the Slice tool and select the slices.
+3. Run **Field Guide**, check **work offline**, then click **Identify selection**.
+4. Inspect the first result. **Apply confident names** renames five layers. Two need a check and one is unsure. You can override a suggestion or choose **Build sheet on canvas** to group the results, including pending reviews.
 
-Copy `.env.local.example` to `.env.local` and fill it in. That file is gitignored,
-and nothing in this repo prints it. `probe.js` reads it directly rather than taking
-the key from a command line, so it stays out of shell history and out of the
-transcript of anyone driving a session here.
+Offline mode replays [eight fixed cases](fixtures/offline.json) in selection order. Seven came from live calls and one is synthetic. The answers stay the same when you change the screenshot.
 
-The plugin itself does not use it: keys are entered in the panel and kept in
-`figma.clientStorage`.
+## How the plugin decides
 
-## The Jev CORS shim
+Figma supplies each crop, its geometry and surrounding context when available. In **Vision + Jev** mode, a vision model describes the region. The plugin [masks component names](src-vocabulary.js) in the description before Jev classifies it. **Jev only** sends the images directly to Jev.
 
-A Figma plugin's UI runs in a sandboxed iframe whose origin is the literal string
-`null`. TypeSafe runs an origin allowlist and its preflight answers *"Disallowed CORS
-origin"* with a 400, and `Origin` is a forbidden header, so page JavaScript can neither
-set nor remove the one thing being judged. There is nothing to fix on the plugin side.
+Both paths use the same [16-entry guide](taxonomy/components.json) and [JavaScript decision function](src-weigh.js).
 
-So Jev is reached through `proxy.js`, a dependency-free shim on `localhost:8787`:
+| Verdict | Rule |
+| --- | --- |
+| Confident | Confidence is at least 0.90 and all checks pass. The layer is eligible for bulk renaming. |
+| Check | Confidence is at least 0.50, but the result falls short of 0.90 or fails a check. |
+| Unsure | Confidence is below 0.50. The designer supplies the name. |
 
-```
-node proxy.js     # leave running while the plugin is open
-```
+The plugin asks for review if the predicted behavior conflicts with the component family, a required property scores below 0.50, or two components compete and the runner-up has at least 0.20 probability. The ambiguity check excludes `Other`. For example, a panel may look like a modal in isolation. The guide also asks whether it floats above the page.
 
-Figma rejects a bare IP in `allowedDomains`, so the plugin calls the name `localhost` and
-the shim binds both loopback addresses — on macOS that name resolves to `::1` as readily
-as to `127.0.0.1`, and listening on only one fails intermittently in a way that looks
-like a CORS problem all over again. The entry lives in `devAllowedDomains`, so it is a
-development affordance and never ships in a published build.
+## Did adding HTML help?
 
-It takes the key from the panel if the panel sends one, and otherwise from
-`.env.local` — so the key can stay in one gitignored file rather than also living in
-`figma.clientStorage`.
+I tested whether adding page structure (the DOM) to Jev’s image input could settle cases like Button versus Link. I collected 50 candidates across five GitHub pages, labeled 49 and ran each setup twice. Both runs used the same examples.
 
-OpenAI needs none of this: it answers `access-control-allow-origin: null` and is
-called directly. Only Jev is affected. The day `api.typesafe.ai` allows the null
-origin, put it in the panel's Jev base URL field and delete the proxy — nothing else
-changes.
+| Evidence sent to Jev | Correct labels across both runs | Correct among confident answers |
+| --- | ---: | ---: |
+| Images | **69/98 (70%)** | **90% of 40** |
+| DOM and accessibility data | 51/98 (52%) | 56% of 41 |
+| Images plus DOM | 63/98 (64%) | 80% of 46 |
 
-## Running it
+Each setup also included geometry. Adding raw DOM data hurt accuracy on this sample. A control styled as a button can use an HTML link for navigation. Both labels describe something true, but the designer is inventorying visual components.
 
-```
-node build.js     # stitches the guide into dist/ui.html — no dependencies
-```
+I’d keep images as the baseline and test visual identity and interaction behavior as separate questions. The [experiment design](spike/README.md) and [individual disagreements](spike/report.md#4-changed-answers) show how to reproduce the comparison.
 
-Then in the Figma desktop app: **Plugins → Development → Import plugin from manifest**,
-and choose `manifest.json`.
+## What still goes wrong
 
-Two API keys are entered in the plugin and kept in `figma.clientStorage`: one for
-TypeSafe, one for the vision model. Neither is committed or bundled.
+A blank rectangle once came back as **Toggle at 0.97**. Masking the word “toggle” left the vision model’s suggestive description intact. A designer can inspect **What the vision model saw** and correct the result.
 
-Network calls happen in the UI iframe, which is the only half of a Figma plugin that has
-network at all; `code.js` only exports regions and renames nodes.
+This is a proof of concept. Confidence scores are uncalibrated, and I haven’t measured whether reviewing suggestions saves time over naming everything by hand.
 
-## The vision half
+<details>
+<summary><strong>Run live classification in Figma</strong></summary>
 
-Any OpenAI-compatible host. The seam is `describeRegion()` in `src-ui.html`, and the
-provider is three fields in the panel — key, base URL, model — not a code change.
+Live calls send screenshot content to external providers and may incur charges. Use a screen you have permission to share.
 
-The vision model describes and must not decide. Measured on one image, 22 September
-2026, three identical calls each:
+1. Run `npm run proxy` in the repository root and leave it running. The Figma development plugin sends Jev requests through a [local proxy](proxy.js) at `http://localhost:8787`.
+2. In **Keys & endpoints**, choose **Jev only** and enter a TypeSafe API key. For **Vision + Jev**, also enter a vision API key and model name. The manifest allows the OpenAI API for vision.
+3. Click **Save keys**, uncheck **work offline**, and click **Identify selection**. Figma stores the keys in plugin client storage.
+4. Open **Run record** to copy per-region decisions, timings and estimated costs. The recorded [17-region survey](https://blog.dmdz.dev/posts/field-guide/field-guide-models.mp4) took 29.3 seconds and cost about $0.083 at the configured rates. Eight suggestions passed, five needed review and four were unsure.
 
-| model | leaked vocabulary | latency | input tokens |
-|---|---|---|---|
-| gpt-4o | 0/3 | 2125 ms | 402 |
-| gpt-5.2 | 0/3 | 4418 ms | 164 |
-| gpt-4o-mini | **1/3** | 2456 ms | **8647** |
-| gpt-5-mini | — | — | unusable: reasoning consumed the cap, empty content |
+For command-line probes, use [.env.local.example](.env.local.example) to create a gitignored `.env.local`. See [probe.js](probe.js), [probe-vision.js](probe-vision.js) and [probe-chain.js](probe-chain.js) for the separate API and end-to-end checks.
 
-`gpt-4o` is the default. Two things in that table are worth keeping: the cheap model
-was the expensive one — gpt-4o-mini bills images at roughly twenty times the tokens —
-and it was also the one that leaked.
+</details>
 
-Because 0/3 is not a guarantee, `src-vocabulary.js` masks design-system nouns out of
-every description before the guide sees it, in production and not only in the probe.
-A description reading "a toggled position" carries the answer, and Jev would then be
-reading a verdict rather than reaching one.
-
-## What masking does not fix
-
-Masking removes the word, not the framing. Observed on the first live run,
-22 September 2026: a blank rectangle drew the description *"...suggesting a toggle..."*,
-the mask replaced the noun, and Jev still answered **Toggle at 0.97** — because the rest
-of the sentence had already been written by a model that had made up its mind. A
-description of "a rounded track with a circle resting at one end" carries the verdict
-whether or not the noun survives.
-
-So the mask is a floor, not a fix. It stops the guide from simply reading an answer off
-the page; it cannot stop a description from being *shaped* by one. The honest version of
-the claim is therefore narrower than "the vision model only describes": it describes,
-and its framing still leaks.
-
-Every specimen carries its description under **What the vision model saw**, with masked
-spans marked, so a wrong identification can be attributed rather than guessed at — a bad
-answer from a good description is the guide's fault, and the reverse is the model's.
-
-## Speed and cost
-
-The survey runs four regions at a time — a fixed pool of workers pulling from one
-queue, not chunked batches, because regions differ in cost and a batch of four only
-advances when its slowest member finishes. Results are placed by index, never
-appended: under concurrency the completion order is not the selection order, and the
-numbers beside the plates must keep matching what the designer marked.
-
-Every run reports its wall-clock time and what it actually spent, from the usage both
-APIs return:
-
-```
-$0.0306 — vision $0.0300 (11,840 in / 430 out), jev $0.0006 (13,400 in)
-```
-
-The split is the point. **The vision step costs roughly fifty times the
-identification it exists to feed** — the hyped model is about 2% of the bill. Vision
-prices live in `VISION_PRICES` at the top of the script, and Jev's in `JEV_PRICE_IN`
-in `src-request.js`; edit them if a tariff moves.
-
-## The run record
-
-A Figma panel is otherwise a place numbers go to die: no scrollback, and nothing
-survives the next run. So every survey writes a **Run record** — a summary plus one
-tab-separated row per region — shown under the tally, copied with one button, and
-also logged to the dev console.
-
-```
-# Field Guide run — 2026-09-22 11:19
-23 regions · 41.2s wall · 4 at a time
-named 15 · check 5 · unsure 3 · contested 2 · masked 4 · failed 0
-vision  median 2172ms  max 3402ms  38,120 in / 1,610 out  $0.1114
-jev     median 858ms  max 1810ms  50,692 in  $0.0021
-total   $0.1135  (vision is 53x jev)
-#	region	answer	confidence	verdict	contested	masked	vision_ms	jev_ms	…
-```
-
-Tab-separated so it lands in a spreadsheet or a Markdown table without reformatting.
-A failed region keeps its row and carries its error, so a run of thirty is still
-reportable when one of them rate-limits.
-
-## The sheet
-
-A survey that only renames layers leaves nothing to look at. **Build sheet on canvas**
-lays the findings out beside the screenshot they came from: one heading per component
-the guide recognised, a count, and under it every region identified as that component,
-exported as a picture on a white card.
-
-Groups are ordered biggest first, because the point of the sheet is which components
-this screen is actually made of. Held-back regions are included and say so on the card
-— *confidence 0.75 · awaiting review* — since a sheet showing only the confident answers
-would read as a cleaner result than the run was.
-
-It is built from the node ids, not from the crops the panel already holds: the bytes
-would have to cross postMessage again for no gain, and the nodes are right there.
-
-## Known limits
-
-- One vision call per region. The better shape is a single call over the whole screenshot
-  with numbered outlines. Not done here.
-- Overlay is hard to judge from a crop, which is why the context image is sent — and it
-  is still the weakest distinction in the guide (`Card` against `Modal Dialog`).
-- Probabilities are the model's, not a calibrated estimate of correctness. Treat the
-  confusion-pair signal as a prompt to go and look, not as a verdict.
-- Given a region that is not a component at all, the pipeline still answers. `Other` is
-  in the guide for exactly this and does win — a page heading came back `Other` at 0.33,
-  correctly — but not reliably: blank shapes have also come back `Toggle` and `Button` at
-  high confidence. Nothing upstream asks whether the region is a component before asking
-  which one.
-
-## The DOM spike
-
-`spike/` asks whether DOM facts help Jev where a picture cannot decide (Button
-against Link, Checkbox against Toggle). It captures web pages with Playwright
-and sends hand-labelled candidates three ways: image, DOM, and both. It reuses
-the plugin's own request builder, geometry, image fitting, questions and
-`weigh()`. Its dependencies stay in `spike/`. See `spike/README.md`.
-
-## License
-
-MIT — see [LICENSE](LICENSE).
+[MIT license](LICENSE)
